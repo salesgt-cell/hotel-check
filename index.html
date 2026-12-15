@@ -49,7 +49,7 @@ label{display:block;font-size:13px;color:var(--mut);margin:8px 0 4px}
 <div class="w" id="app"></div>
 <script>
 // ВСТАВЬТЕ СЮДА АДРЕС ВЕБ-ПРИЛОЖЕНИЯ APPS SCRIPT (заканчивается на /exec)
-const SCRIPT_URL="PASTE_YOUR_WEB_APP_URL_HERE";
+const SCRIPT_URL="https://script.google.com/macros/s/AKfycbxBcxk7rfFr1KMg70Um9ZcTtfs48C8_AtAOWn36JAB6aXWC_u5_WYaHnFhcHFnYAJIIPw/exec";
 const claude=window.claude||{use:async()=>({save:async({filename,data})=>{const a=document.createElement("a");a.href=URL.createObjectURL(data);a.download=filename;document.body.appendChild(a);a.click();a.remove()}})};
 let pendingDel=[];try{pendingDel=JSON.parse(localStorage.getItem("hotel_del")||"[]")}catch(e){}
 const saveDel=()=>{try{localStorage.setItem("hotel_del",JSON.stringify(pendingDel))}catch(e){}};
