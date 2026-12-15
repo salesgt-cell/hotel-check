@@ -50,19 +50,33 @@ label{display:block;font-size:13px;color:var(--mut);margin:8px 0 4px}
 <script>
 // ВСТАВЬТЕ СЮДА АДРЕС ВЕБ-ПРИЛОЖЕНИЯ APPS SCRIPT (заканчивается на /exec)
 const SCRIPT_URL="https://script.google.com/macros/s/AKfycbxBcxk7rfFr1KMg70Um9ZcTtfs48C8_AtAOWn36JAB6aXWC_u5_WYaHnFhcHFnYAJIIPw/exec";
-const claude=window.claude||{use:async()=>({save:async({filename,data})=>{const a=document.createElement("a");a.href=URL.createObjectURL(data);a.download=filename;document.body.appendChild(a);a.click();a.remove()}})};
+const NATIVE=!!(window.Capacitor&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform());
+const claude=window.claude||{use:async()=>({save:async({filename,data})=>{
+  if(NATIVE){const P=Capacitor.Plugins;const f=await P.Filesystem.writeFile({path:filename,data:await data.text(),directory:"CACHE",encoding:"utf8"});try{await P.Share.share({title:filename,url:f.uri})}catch(e){}return}
+  const a=document.createElement("a");a.href=URL.createObjectURL(data);a.download=filename;document.body.appendChild(a);a.click();a.remove()}})};
 let pendingDel=[];try{pendingDel=JSON.parse(localStorage.getItem("hotel_del")||"[]")}catch(e){}
 const saveDel=()=>{try{localStorage.setItem("hotel_del",JSON.stringify(pendingDel))}catch(e){}};
 const hasUrl=()=>SCRIPT_URL.startsWith("https://");
 let syncT=null,busy=false;
 function schedule(){clearTimeout(syncT);syncT=setTimeout(flush,1500);label()}
-function label(){const e=document.getElementById("sync");if(!e)return;const n=recs.filter(r=>r.dirty).length+pendingDel.length;e.textContent=!hasUrl()?"Google Таблица не подключена":n?"☁ Ожидает отправки: "+n:"☁ Всё сохранено в Google Таблице"}
+function label(){const e=document.getElementById("sync");if(!e)return;const n=recs.filter(r=>r.dirty).length+pendingDel.length+recs.reduce((a,r)=>a+(r.ph||[]).filter(i=>!(r.phUp||[]).includes(i)).length,0);e.textContent=!hasUrl()?"Google Таблица не подключена":n?"☁ Ожидает отправки: "+n:"☁ Всё сохранено в Google Таблице"}
 async function post(b){if(!hasUrl())return false;try{await fetch(SCRIPT_URL,{method:"POST",mode:"no-cors",headers:{"Content-Type":"text/plain"},body:JSON.stringify(b)});return true}catch(e){return false}}
 function rowOf(r){const keep=recs;recs=[r];const x=rows();recs=keep;return{header:["ID",...x[0]],row:[r.id,...x[1]]}}
 async function flush(){
   if(busy||!hasUrl())return;busy=true;
   for(const id of [...pendingDel]){if(await post({action:"delete",id})){pendingDel=pendingDel.filter(x=>x!==id);saveDel()}else break}
-  for(const r of recs.filter(r=>r.dirty)){const p=rowOf(r);if(await post({action:"upsert",id:r.id,header:p.header,row:p.row})){if(r.dirty===true&&!(cur===r&&syncT)){delete r.dirty;save()}}else break}
+  for(const r of recs.filter(r=>r.dirty)){const v0=r.v,p=rowOf(r);if(await post({action:"upsert",id:r.id,header:p.header,row:p.row})){if(r.v===v0){delete r.dirty;save()}}else break}
+  for(const r of recs){
+    if(r.dirty)continue;
+    for(const id of (r.ph||[]).filter(x=>!(r.phUp||[]).includes(x))){
+      let o=null;try{o=await phGet(id)}catch(e){}
+      if(o){
+        const data=await new Promise(res=>{const f=new FileReader();f.onload=()=>res(String(f.result).split(",")[1]);f.readAsDataURL(o.blob)});
+        if(!(await post({action:"photo",id:r.id,pid:id,hotel:r.hotel,date:r.date,data}))){busy=false;label();return}
+      }
+      r.phUp=[...(r.phUp||[]),id];save();
+    }
+  }
   busy=false;label();
 }
 addEventListener("online",flush);
@@ -99,7 +113,7 @@ function list(){
   cur=null;
   const items=[...recs].sort((a,b)=>b.id-a.id).map(r=>`<div class="card rec" data-open="${r.id}"><div><b>${esc(r.hotel||"Без названия")}</b><small>${esc(r.date)}${r.inspector?" · "+esc(r.inspector):""}${r.d!==""&&r.d!=null?" · "+esc(DEC[r.d]):""}</small></div><div class="sc ${cls(total(r))}">${fmt(total(r))}</div></div>`).join("");
   $.innerHTML=`<h1>Проверка отелей</h1><div id="sync" style="color:var(--mut);font-size:13px;margin:-6px 0 10px"></div>
-  ${recs.length?`<div class="row"><button class="btn s" data-act="copy">Копировать для Google Таблицы</button></div><div class="row"><button class="btn s" data-act="csv">Скачать CSV</button></div>`:""}
+  ${recs.length?`<div class="row"><button class="btn s" data-act="copy">Копировать для Google Таблицы</button></div><div class="row"><button class="btn s" data-act="csv">${NATIVE?"Поделиться CSV":"Скачать CSV"}</button></div>`:""}
   ${items||`<div class="empty">Записей пока нет.<br>Нажмите «+ Новая запись».</div>`}
   <button class="btn fab" data-act="new">+ Новая запись</button>`;label();
 }
@@ -113,10 +127,11 @@ function form(){
   <h2>Итог проверки</h2><div class="card">${IND.map((t,i)=>`<label>${t}</label><select data-ind="${i}"><option value="">—</option>${[1,2,3,4,5].map(n=>`<option value="${n}"${r.r[i]==n?" selected":""}>${n} из 5</option>`).join("")}</select>`).join("")}</div>
   <h2>Решение</h2><div class="card">${DEC.map((t,i)=>`<label class="dec" style="margin:0;color:var(--tx);font-size:16px"><input type="radio" name="dec" value="${i}"${r.d===i?" checked":""}>${t}</label>`).join("")}</div>
   <h2>Замечания</h2><div class="card"><textarea id="note" rows="4">${esc(r.note)}</textarea></div>
+  <h2>Фото<span id="phn"></span></h2><div class="card"><div id="ph"></div><button class="btn s" data-act="phadd">+ Добавить фото</button><input type="file" id="phf" accept="image/*" multiple hidden></div>
   <div class="card" id="summary"></div>
   <button class="btn" data-act="report" style="margin-bottom:10px">Отчёт: печать / PDF</button>
   <button class="btn ${confirmDel?"d":"s"}" data-act="del">${confirmDel?"Нажмите ещё раз для удаления":"Удалить запись"}</button>`;
-  paint();
+  paint();showPh();
 }
 
 function paint(){
@@ -127,7 +142,7 @@ function paint(){
   document.getElementById("summary").innerHTML=`<b>Всего баллов: <span class="${cls(t)}">${fmt(t)}</span> из ${N}</b><br><small style="color:var(--mut)">Да: ${cnt(r,"y")} (+${cnt(r,"y")}) · Нет: ${cnt(r,"n")} (−${cnt(r,"n")}) · Н/П: ${cnt(r,"x")} · Без ответа: ${N-Object.keys(r.a).length}</small>`;
 }
 
-function upsert(){if(!recs.includes(cur))recs.push(cur);cur.dirty=true;save();schedule()}
+function upsert(){if(!recs.includes(cur))recs.push(cur);cur.dirty=true;cur.v=(cur.v||0)+1;save();schedule()}
 
 function rows(){
   const head=["Дата","Отель","Проверяющий","Баллы","Да","Нет","Н/П",...SEC.map((s,i)=>"Баллы: "+s.t),...IND,"Решение","Замечания",...all().map(q=>q.n+". "+q.x)];
@@ -142,17 +157,65 @@ async function copyText(txt){
   try{const a=document.createElement("textarea");a.value=txt;a.style.position="fixed";a.style.opacity="0";document.body.appendChild(a);a.select();const ok=document.execCommand("copy");a.remove();return ok}catch(e){return false}
 }
 
-const REPCSS=".rep{background:#fff;color:#111;padding:16px;border-radius:12px;font:14px/1.4 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}.rep h1{font-size:20px;margin:0 0 4px}.rep h3{font-size:14px;margin:16px 0 6px}.rep table{width:100%;border-collapse:collapse;font-size:13px}.rep td,.rep th{border:1px solid #cfd4db;padding:5px 6px;text-align:left;vertical-align:top}.rep .a{width:56px;text-align:center;font-weight:700}.rep .y{color:#15803d}.rep .n{color:#b91c1c}.rep .x{color:#555}.rep .meta{color:#444;margin-bottom:8px}.rep tr{break-inside:avoid}.rep .tot{font-size:16px;margin:12px 0}";
+const REPCSS=".rep{background:#fff;color:#111;padding:16px;border-radius:12px;font:14px/1.4 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}.rep h1{font-size:20px;margin:0 0 4px}.rep h3{font-size:14px;margin:16px 0 6px}.rep table{width:100%;border-collapse:collapse;font-size:13px}.rep td,.rep th{border:1px solid #cfd4db;padding:5px 6px;text-align:left;vertical-align:top}.rep .a{width:56px;text-align:center;font-weight:700}.rep .y{color:#15803d}.rep .n{color:#b91c1c}.rep .x{color:#555}.rep .meta{color:#444;margin-bottom:8px}.rep tr{break-inside:avoid}.rep .tot{font-size:16px;margin:12px 0}.rep .ph{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}.rep .ph img{width:100%;break-inside:avoid;border-radius:4px}";
 const st=document.createElement("style");st.textContent=REPCSS;document.head.appendChild(st);
-function repHTML(r){
+function repHTML(r,ph){
   const t=total(r),dec=r.d===""||r.d==null?"—":DEC[r.d];
   const secs=SEC.map((s,i)=>`<h3>${i+1}. ${esc(s.t)} (баллы: ${fmt(sc(r,s.q))} из ${s.q.length})</h3><table><tr><th>№</th><th>Вопрос</th><th class="a">Ответ</th></tr>${s.q.map(q=>{const v=r.a[q.n];return `<tr><td>${q.n}</td><td>${esc(q.x)}</td><td class="a ${v||""}">${LBL[v]||"—"}</td></tr>`}).join("")}</table>`).join("");
-  return `<h1>Hotel Inspection Checklist</h1><div class="meta"><b>Отель:</b> ${esc(r.hotel||"Без названия")}<br><b>Дата:</b> ${esc(r.date)}<br><b>Проверяющий:</b> ${esc(r.inspector||"—")}</div><div class="tot"><b>Всего баллов: ${fmt(t)} из ${N}</b> · Да: ${cnt(r,"y")} · Нет: ${cnt(r,"n")} · Н/П: ${cnt(r,"x")}</div>${secs}<h3>Итог проверки</h3><table><tr><th>Показатель</th><th class="a">Оценка</th></tr>${IND.map((n,i)=>`<tr><td>${n}</td><td class="a">${r.r[i]?r.r[i]+" / 5":"—"}</td></tr>`).join("")}</table><h3>Решение</h3><p>${esc(dec)}</p><h3>Замечания</h3><p style="white-space:pre-wrap">${esc(r.note||"—")}</p>`;
+  return `<h1>Hotel Inspection Checklist</h1><div class="meta"><b>Отель:</b> ${esc(r.hotel||"Без названия")}<br><b>Дата:</b> ${esc(r.date)}<br><b>Проверяющий:</b> ${esc(r.inspector||"—")}</div><div class="tot"><b>Всего баллов: ${fmt(t)} из ${N}</b> · Да: ${cnt(r,"y")} · Нет: ${cnt(r,"n")} · Н/П: ${cnt(r,"x")}</div>${secs}<h3>Итог проверки</h3><table><tr><th>Показатель</th><th class="a">Оценка</th></tr>${IND.map((n,i)=>`<tr><td>${n}</td><td class="a">${r.r[i]?r.r[i]+" / 5":"—"}</td></tr>`).join("")}</table><h3>Решение</h3><p>${esc(dec)}</p><h3>Замечания</h3><p style="white-space:pre-wrap">${esc(r.note||"—")}</p>${ph&&ph.length?`<h3>Фото (${ph.length})</h3><div class="ph">${ph.map(u=>`<img src="${u}">`).join("")}</div>`:""}`;
 }
-function report(){
-  $.innerHTML=`<div class="noprint"><h1>Отчёт</h1><div class="row"><button class="btn s" data-act="editrec">← К записи</button></div><div class="row"><button class="btn" data-act="rep-dl">Скачать отчёт (HTML-файл)</button></div><div class="row"><button class="btn s" data-act="print">Печать / сохранить как PDF</button></div><p style="color:var(--mut);font-size:14px">В окне печати выберите «Сохранить как PDF».</p></div><div class="rep">${repHTML(cur)}</div>`;
+async function report(){const PH=await dataUrls(cur.ph||[]);
+  $.innerHTML=`<div class="noprint"><h1>Отчёт</h1><div class="row"><button class="btn s" data-act="editrec">← К записи</button></div><div class="row"><button class="btn" data-act="rep-dl">${NATIVE?"Поделиться отчётом":"Скачать отчёт (HTML-файл)"}</button></div>${NATIVE?`<p style="color:var(--mut);font-size:14px">Нажмите кнопку ниже и выберите, куда отправить файл отчёта: мессенджер, почта, Google Диск. Файл открывается в браузере, оттуда его можно распечатать или сохранить как PDF.</p>`:`<div class="row"><button class="btn s" data-act="print">Печать / сохранить как PDF</button></div><p style="color:var(--mut);font-size:14px">В окне печати выберите «Сохранить как PDF».</p>`}</div><div class="rep">${repHTML(cur,PH)}</div>`;
 }
+const MAXPH=15;
+let dbp=null;
+function idb(){return dbp||(dbp=new Promise((res,rej)=>{const q=indexedDB.open("hotelphotos",1);q.onupgradeneeded=()=>q.result.createObjectStore("p",{keyPath:"id"});q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)}))}
+async function tx(mode,fn){const d=await idb();return new Promise((res,rej)=>{const t=d.transaction("p",mode);const r=fn(t.objectStore("p"));t.oncomplete=()=>res(r&&r.result);t.onerror=()=>rej(t.error)})}
+const phPut=o=>tx("readwrite",s=>s.put(o));
+const phGet=id=>tx("readonly",s=>s.get(id));
+const phDel=id=>tx("readwrite",s=>s.delete(id));
+async function shrink(file){
+  const bmp=await createImageBitmap(file);
+  const k=Math.min(1,1280/Math.max(bmp.width,bmp.height));
+  const c=document.createElement("canvas");c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
+  c.getContext("2d").drawImage(bmp,0,0,c.width,c.height);
+  return new Promise(r=>c.toBlob(r,"image/jpeg",0.72));
+}
+async function dataUrls(ids){
+  const out=[];
+  for(const id of ids){try{const o=await phGet(id);if(o)out.push(await new Promise(res=>{const f=new FileReader();f.onload=()=>res(f.result);f.readAsDataURL(o.blob)}))}catch(e){}}
+  return out;
+}
+const urls=[];
+async function showPh(){
+  const box=document.getElementById("ph");if(!box||!cur)return;
+  urls.splice(0).forEach(u=>URL.revokeObjectURL(u));
+  let h="";
+  for(const id of cur.ph||[]){
+    let o=null;try{o=await phGet(id)}catch(e){}
+    if(!o)continue;
+    const u=URL.createObjectURL(o.blob);urls.push(u);
+    h+=`<div style="position:relative"><img src="${u}" data-big="1" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;display:block"><button data-act="phdel" data-id="${id}" aria-label="Удалить фото" style="position:absolute;top:4px;right:4px;width:30px;height:30px;border-radius:15px;border:0;background:rgba(0,0,0,.65);color:#fff;font-size:18px;line-height:1">×</button></div>`;
+  }
+  box.innerHTML=`<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px">${h}</div>`;
+  const n=document.getElementById("phn");if(n)n.textContent=(cur.ph||[]).length+" / "+MAXPH;
+}
+async function addPhotos(files){
+  cur.ph=cur.ph||[];let skipped=0;
+  for(const f of files){
+    if(cur.ph.length>=MAXPH){skipped++;continue}
+    try{const b=await shrink(f);const id="p"+Date.now()+Math.random().toString(36).slice(2,6);await phPut({id,rid:cur.id,blob:b});cur.ph.push(id)}catch(e){toast("Не удалось добавить фото")}
+  }
+  upsert();showPh();if(skipped)toast("Максимум "+MAXPH+" фото");
+}
+function bigPhoto(src){
+  const o=document.createElement("div");o.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:20;display:flex;align-items:center;justify-content:center;padding:8px";
+  const i=document.createElement("img");i.src=src;i.style.cssText="max-width:100%;max-height:100%;object-fit:contain";
+  o.appendChild(i);o.onclick=()=>o.remove();document.body.appendChild(o);
+}
+$.addEventListener("change",e=>{if(e.target.id==="phf"&&cur){addPhotos([...e.target.files]);e.target.value=""}});
 $.addEventListener("click",async e=>{
+  const b=e.target.closest("[data-big]");if(b){bigPhoto(b.src);return}
   const o=e.target.closest("[data-open]");
   if(o){cur=recs.find(r=>r.id==o.dataset.open);confirmDel=false;form();window.scrollTo(0,0);return}
   const q=e.target.closest(".c button");
@@ -164,14 +227,17 @@ $.addEventListener("click",async e=>{
   else if(act==="report"){report();window.scrollTo(0,0)}
   else if(act==="editrec"){form();window.scrollTo(0,0)}
   else if(act==="print"){window.print()}
+  else if(act==="phadd"){document.getElementById("phf").click()}
+  else if(act==="phdel"){const id=a.dataset.id;cur.ph=(cur.ph||[]).filter(x=>x!==id);phDel(id).catch(()=>{});upsert();showPh()}
   else if(act==="rep-dl"){
-    const doc=`<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Отчёт: ${esc(cur.hotel||"отель")}</title><style>body{margin:0;background:#fff}${REPCSS}.rep{max-width:800px;margin:0 auto}</style></head><body><div class="rep">${repHTML(cur)}</div></body></html>`;
+    const PH=await dataUrls(cur.ph||[]);
+    const doc=`<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Отчёт: ${esc(cur.hotel||"отель")}</title><style>body{margin:0;background:#fff}${REPCSS}.rep{max-width:800px;margin:0 auto}</style></head><body><div class="rep">${repHTML(cur,PH)}</div></body></html>`;
     let d=null;try{d=await claude.use("downloads")}catch(x){}
     if(!d){toast("Скачивание недоступно");return}
     const nm=((cur.hotel||"hotel")+"_"+cur.date).replace(/[^\p{L}\p{N}_-]+/gu,"_");
     try{await d.save({filename:nm+".html",data:new Blob([doc],{type:"text/html"})})}catch(x){if(x&&x.code!=="declined")toast("Не удалось сохранить файл")}
   }
-  else if(act==="del"){if(!confirmDel){confirmDel=true;form();return}pendingDel.push(cur.id);saveDel();recs=recs.filter(r=>r!==cur);save();schedule();confirmDel=false;list()}
+  else if(act==="del"){if(!confirmDel){confirmDel=true;form();return}(cur.ph||[]).forEach(id=>phDel(id).catch(()=>{}));pendingDel.push(cur.id);saveDel();recs=recs.filter(r=>r!==cur);save();schedule();confirmDel=false;list()}
   else if(act==="copy"){const t=rows().map(r=>r.map(clean).join("\t")).join("\n");toast(await copyText(t)?"Скопировано. Вставьте в Google Таблицу (A1)":"Не удалось скопировать")}
   else if(act==="csv"){
     const t="\ufeff"+rows().map(r=>r.map(csvc).join(",")).join("\r\n");
