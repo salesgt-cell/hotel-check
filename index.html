@@ -79,9 +79,28 @@ async function flush(){
   }
   busy=false;label();
 }
-addEventListener("online",flush);
-document.addEventListener("visibilitychange",()=>{if(document.hidden)flush()});
-setTimeout(flush,1000);
+async function pull(){
+  if(!hasUrl())return;
+  let j;
+  try{const res=await fetch(SCRIPT_URL+"?action=list&t="+Date.now(),{cache:"no-store"});j=await res.json()}catch(e){return}
+  if(!j||!Array.isArray(j.rows))return;
+  let changed=false;
+  const sig=r=>JSON.stringify([r.hotel,r.date,r.inspector,r.a,r.r,r.d,r.note,r.links]);
+  for(const x of j.rows){
+    const id=Number(x[0]);if(!id||pendingDel.includes(id))continue;
+    const a={};all().forEach(q=>{const v={"Да":"y","Нет":"n","Н/П":"x"}[x[22+q.n]];if(v)a[q.n]=v});
+    const di=DEC.indexOf(String(x[21]||""));
+    const fresh={hotel:String(x[2]||""),date:String(x[1]||""),inspector:String(x[3]||""),a,r:IND.map((_,i)=>x[16+i]===""||x[16+i]==null?undefined:String(x[16+i])),d:di<0?"":di,note:String(x[22]||""),links:String(x[82]||"").split(/\s+/).filter(u=>u.startsWith("http"))};
+    const loc=recs.find(r=>r.id===id);
+    if(!loc){recs.push({id,...fresh});changed=true}
+    else if(!loc.dirty&&!(cur&&cur.id===id)){const o=sig(loc);Object.assign(loc,fresh);if(sig(loc)!==o)changed=true}
+  }
+  if(changed){save();if(!cur)list()}
+  label();
+}
+addEventListener("online",()=>{flush().then(pull)});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)flush();else flush().then(pull)});
+setTimeout(()=>flush().then(pull),1000);
 const S=[
 ["Номера и размещение",["Номер соответствует заявленной категории?","Кровати и матрасы в хорошем состоянии?","Мебель без повреждений?","Окна и двери исправны?","Замки и карточки работают?","Освещение исправно?","Кондиционер работает?","Телевизор работает?","Нет запаха сырости или плесени?","Есть достаточное количество розеток?"]],
 ["Постельное бельё и оснащение",["Постельное бельё чистое?","Нет пятен и повреждений?","Подушки и одеяла в хорошем состоянии?","Полотенца чистые и свежие?","Есть шкаф и вешалки?","Есть прикроватные тумбочки?"]],
@@ -112,7 +131,7 @@ function toast(m){const t=document.createElement("div");t.className="toast";t.te
 function list(){
   cur=null;
   const items=[...recs].sort((a,b)=>b.id-a.id).map(r=>`<div class="card rec" data-open="${r.id}"><div><b>${esc(r.hotel||"Без названия")}</b><small>${esc(r.date)}${r.inspector?" · "+esc(r.inspector):""}${r.d!==""&&r.d!=null?" · "+esc(DEC[r.d]):""}</small></div><div class="sc ${cls(total(r))}">${fmt(total(r))}</div></div>`).join("");
-  $.innerHTML=`<h1>Проверка отелей</h1><div id="sync" style="color:var(--mut);font-size:13px;margin:-6px 0 10px"></div>
+  $.innerHTML=`<h1>Проверка отелей</h1><div id="sync" style="color:var(--mut);font-size:13px;margin:-6px 0 10px"></div>${hasUrl()?`<button class="btn s" data-act="pull" style="margin-bottom:10px">Обновить из таблицы</button>`:""}
   ${recs.length?`<div class="row"><button class="btn s" data-act="copy">Копировать для Google Таблицы</button></div><div class="row"><button class="btn s" data-act="csv">${NATIVE?"Поделиться CSV":"Скачать CSV"}</button></div>`:""}
   ${items||`<div class="empty">Записей пока нет.<br>Нажмите «+ Новая запись».</div>`}
   <button class="btn fab" data-act="new">+ Новая запись</button>`;label();
@@ -197,7 +216,7 @@ async function showPh(){
     const u=URL.createObjectURL(o.blob);urls.push(u);
     h+=`<div style="position:relative"><img src="${u}" data-big="1" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;display:block"><button data-act="phdel" data-id="${id}" aria-label="Удалить фото" style="position:absolute;top:4px;right:4px;width:30px;height:30px;border-radius:15px;border:0;background:rgba(0,0,0,.65);color:#fff;font-size:18px;line-height:1">×</button></div>`;
   }
-  box.innerHTML=`<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px">${h}</div>`;
+  box.innerHTML=`<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px">${h}</div>${(cur.links||[]).length?`<div style="margin-bottom:10px;font-size:14px">Фото на Диске: ${cur.links.map((u,i)=>`<a href="${esc(u)}" target="_blank" rel="noopener" style="color:var(--ac)">${i+1}</a>`).join(" · ")}</div>`:""}`;
   const n=document.getElementById("phn");if(n)n.textContent=(cur.ph||[]).length+" / "+MAXPH;
 }
 async function addPhotos(files){
@@ -227,6 +246,7 @@ $.addEventListener("click",async e=>{
   else if(act==="report"){report();window.scrollTo(0,0)}
   else if(act==="editrec"){form();window.scrollTo(0,0)}
   else if(act==="print"){window.print()}
+  else if(act==="pull"){await pull();toast("Список обновлён")}
   else if(act==="phadd"){document.getElementById("phf").click()}
   else if(act==="phdel"){const id=a.dataset.id;cur.ph=(cur.ph||[]).filter(x=>x!==id);phDel(id).catch(()=>{});upsert();showPh()}
   else if(act==="rep-dl"){
