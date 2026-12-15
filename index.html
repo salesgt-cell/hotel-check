@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Проверка отелей</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--tx:#1c1f24;--mut:#6b7280;--bd:#e2e5ea;--ac:#2563eb;--y:#16a34a;--n:#dc2626;--x:#6b7280;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111317;--card:#1b1e24;--tx:#eceef2;--mut:#9aa1ad;--bd:#2c313a;--ac:#5b8cff;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#111317;--card:#1b1e24;--tx:#eceef2;--mut:#9aa1ad;--bd:#2c313a;--ac:#5b8cff;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+.w{max-width:640px;margin:0 auto;padding:12px 12px 90px}
+h1{font-size:22px;margin:8px 0 12px}
+h2{font-size:16px;margin:22px 4px 8px;display:flex;justify-content:space-between;gap:8px}
+h2 span{color:var(--mut);font-weight:500;white-space:nowrap}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px;margin-bottom:10px}
+.btn{border:0;border-radius:12px;padding:13px 16px;font:inherit;font-weight:600;background:var(--ac);color:#fff;width:100%;cursor:pointer}
+.btn.s{background:var(--card);color:var(--tx);border:1px solid var(--bd)}
+.btn.d{background:var(--n)}
+.row{display:flex;gap:8px;margin-bottom:8px}
+.row .btn{flex:1}
+input[type=text],input[type=date],select,textarea{width:100%;font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--bd);border-radius:10px;padding:11px}
+label{display:block;font-size:13px;color:var(--mut);margin:8px 0 4px}
+.rec{display:flex;justify-content:space-between;align-items:center;gap:10px;cursor:pointer}
+.rec b{display:block}.rec small{color:var(--mut)}
+.sc{font-size:20px;font-weight:700;white-space:nowrap}
+.pos{color:var(--y)}.neg{color:var(--n)}
+.bar{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--bd);padding:8px 12px;margin:0 -12px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.bar .btn{width:auto;padding:8px 12px}
+.q{display:flex;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--bd)}
+.q:first-of-type{border-top:0}
+.q .t{flex:1;font-size:15px}.q .t i{color:var(--mut);font-style:normal;margin-right:4px}
+.c{display:flex;gap:6px}
+.c button{width:44px;height:44px;border-radius:10px;border:2px solid var(--bd);background:var(--bg);color:var(--mut);font:600 11px system-ui;cursor:pointer;padding:0}
+.c button.on{color:#fff;border-color:transparent}
+.c button.on[data-v=y]{background:var(--y)}.c button.on[data-v=n]{background:var(--n)}.c button.on[data-v=x]{background:var(--x)}
+.hd{display:flex;gap:6px;justify-content:flex-end;font-size:11px;color:var(--mut)}.hd span{width:44px;text-align:center}
+.dec{display:flex;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--bd)}
+.dec input{width:22px;height:22px}
+.toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:#111;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;z-index:9}
+.fab{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));max-width:616px;margin:0 auto}
+.empty{text-align:center;color:var(--mut);padding:30px 10px}
+@media print{.noprint{display:none!important}body{background:#fff}.w{padding:0;max-width:none}.rep{padding:0!important;border-radius:0!important}}
+</style>
+</head>
+<body>
+<div class="w" id="app"></div>
+<script>
+// ВСТАВЬТЕ СЮДА АДРЕС ВЕБ-ПРИЛОЖЕНИЯ APPS SCRIPT (заканчивается на /exec)
+const SCRIPT_URL="PASTE_YOUR_WEB_APP_URL_HERE";
+const claude=window.claude||{use:async()=>({save:async({filename,data})=>{const a=document.createElement("a");a.href=URL.createObjectURL(data);a.download=filename;document.body.appendChild(a);a.click();a.remove()}})};
+let pendingDel=[];try{pendingDel=JSON.parse(localStorage.getItem("hotel_del")||"[]")}catch(e){}
+const saveDel=()=>{try{localStorage.setItem("hotel_del",JSON.stringify(pendingDel))}catch(e){}};
+const hasUrl=()=>SCRIPT_URL.startsWith("https://");
+let syncT=null,busy=false;
+function schedule(){clearTimeout(syncT);syncT=setTimeout(flush,1500);label()}
+function label(){const e=document.getElementById("sync");if(!e)return;const n=recs.filter(r=>r.dirty).length+pendingDel.length;e.textContent=!hasUrl()?"Google Таблица не подключена":n?"☁ Ожидает отправки: "+n:"☁ Всё сохранено в Google Таблице"}
+async function post(b){if(!hasUrl())return false;try{await fetch(SCRIPT_URL,{method:"POST",mode:"no-cors",headers:{"Content-Type":"text/plain"},body:JSON.stringify(b)});return true}catch(e){return false}}
+function rowOf(r){const keep=recs;recs=[r];const x=rows();recs=keep;return{header:["ID",...x[0]],row:[r.id,...x[1]]}}
+async function flush(){
+  if(busy||!hasUrl())return;busy=true;
+  for(const id of [...pendingDel]){if(await post({action:"delete",id})){pendingDel=pendingDel.filter(x=>x!==id);saveDel()}else break}
+  for(const r of recs.filter(r=>r.dirty)){const p=rowOf(r);if(await post({action:"upsert",id:r.id,header:p.header,row:p.row})){if(r.dirty===true&&!(cur===r&&syncT)){delete r.dirty;save()}}else break}
+  busy=false;label();
+}
+addEventListener("online",flush);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)flush()});
+setTimeout(flush,1000);
+const S=[
+["Номера и размещение",["Номер соответствует заявленной категории?","Кровати и матрасы в хорошем состоянии?","Мебель без повреждений?","Окна и двери исправны?","Замки и карточки работают?","Освещение исправно?","Кондиционер работает?","Телевизор работает?","Нет запаха сырости или плесени?","Есть достаточное количество розеток?"]],
+["Постельное бельё и оснащение",["Постельное бельё чистое?","Нет пятен и повреждений?","Подушки и одеяла в хорошем состоянии?","Полотенца чистые и свежие?","Есть шкаф и вешалки?","Есть прикроватные тумбочки?"]],
+["Ванная комната",["Сантехника в хорошем состоянии?","Горячая и холодная вода работают?","Хороший напор воды?","Нет протечек?","Слив воды работает исправно?","Нет неприятного запаха?","Есть фен?","Есть мыло и шампунь?","Вентиляция работает?"]],
+["Общее состояние отеля",["Ковровые покрытия в хорошем состоянии?","Стены и потолки без повреждений?","Коридоры чистые и ухоженные?","Лифты исправны?","Освещение общих зон исправно?","Нет неприятных запахов?"]],
+["Ресепшен и обслуживание",["Ресепшен работает круглосуточно?","Есть англоговорящий персонал?","Возможен групповой Check-in?","Можно заранее подготовить ключи?","Есть место для хранения багажа?","Есть ответственный за работу с группами?"]],
+["Завтрак и ресторан",["Завтрак включён в стоимость?","Достаточно мест для всей группы?","Есть горячие блюда?","Есть чай, кофе и вода?","Есть фрукты и хлеб?","Возможен ранний завтрак?"]],
+["Условия для туристических групп",["Может отель разместить всю группу?","Есть номера Twin и Double?","Можно разместить группу на одном этаже?","Есть парковка для автобуса?","Есть место для высадки туристов?","Возможен ранний Check-in?","Возможен поздний Check-out?","Есть условия отмены бронирования?","Возможен единый счёт для турфирмы?"]],
+["Безопасность и дополнительные услуги",["Есть пожарная сигнализация?","Есть огнетушители?","Есть аварийные выходы?","Есть видеонаблюдение?","Есть резервное электроснабжение?","Wi-Fi работает в номерах?","Есть аптечка первой помощи?"]]];
+const IND=["Общее состояние отеля","Состояние номеров","Качество завтрака","Обслуживание","Готовность принимать группы"];
+const DEC=["Рекомендуется для сотрудничества","Рекомендуется после устранения недостатков","Не рекомендуется"];
+const LBL={y:"Да",n:"Нет",x:"Н/П"},PTS={y:1,n:-1,x:0};
+let N=0;const SEC=S.map(([t,q])=>({t,q:q.map(x=>({n:++N,x}))}));
+const $=document.getElementById("app");
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let recs=[],cur=null,confirmDel=false;
+try{recs=JSON.parse(localStorage.getItem("hotel_recs")||"[]")}catch(e){}
+const save=()=>{try{localStorage.setItem("hotel_recs",JSON.stringify(recs))}catch(e){}};
+const today=()=>new Date().toISOString().slice(0,10);
+const sc=(r,qs)=>qs.reduce((s,q)=>s+(PTS[r.a[q.n]]||0),0);
+const all=()=>SEC.flatMap(s=>s.q);
+const total=r=>sc(r,all());
+const cnt=(r,v)=>Object.values(r.a).filter(x=>x===v).length;
+const fmt=n=>(n>0?"+":"")+n;
+const cls=n=>n>0?"pos":n<0?"neg":"";
+function toast(m){const t=document.createElement("div");t.className="toast";t.textContent=m;document.body.appendChild(t);setTimeout(()=>t.remove(),2200)}
+
+function list(){
+  cur=null;
+  const items=[...recs].sort((a,b)=>b.id-a.id).map(r=>`<div class="card rec" data-open="${r.id}"><div><b>${esc(r.hotel||"Без названия")}</b><small>${esc(r.date)}${r.inspector?" · "+esc(r.inspector):""}${r.d!==""&&r.d!=null?" · "+esc(DEC[r.d]):""}</small></div><div class="sc ${cls(total(r))}">${fmt(total(r))}</div></div>`).join("");
+  $.innerHTML=`<h1>Проверка отелей</h1><div id="sync" style="color:var(--mut);font-size:13px;margin:-6px 0 10px"></div>
+  ${recs.length?`<div class="row"><button class="btn s" data-act="copy">Копировать для Google Таблицы</button></div><div class="row"><button class="btn s" data-act="csv">Скачать CSV</button></div>`:""}
+  ${items||`<div class="empty">Записей пока нет.<br>Нажмите «+ Новая запись».</div>`}
+  <button class="btn fab" data-act="new">+ Новая запись</button>`;label();
+}
+
+function form(){
+  const r=cur;
+  const secs=SEC.map((s,i)=>`<h2>${i+1}. ${esc(s.t)}<span data-sub="${i}"></span></h2><div class="card"><div class="hd"><span>Да</span><span>Нет</span><span>Н/П</span></div>${s.q.map(q=>`<div class="q"><div class="t"><i>${q.n}.</i>${esc(q.x)}</div><div class="c" data-q="${q.n}">${["y","n","x"].map(v=>`<button data-v="${v}" aria-label="${LBL[v]}">${LBL[v]}</button>`).join("")}</div></div>`).join("")}</div>`).join("");
+  $.innerHTML=`<div class="bar"><button class="btn s" data-act="back">← Назад</button><div>Баллы: <span class="sc" id="tot"></span></div></div>
+  <div class="card" style="margin-top:12px"><label>Отель</label><input type="text" id="hotel" placeholder="Название отеля" value="${esc(r.hotel)}"><label>Дата</label><input type="date" id="date" value="${esc(r.date)}"><label>Проверяющий</label><input type="text" id="inspector" value="${esc(r.inspector)}"></div>
+  ${secs}
+  <h2>Итог проверки</h2><div class="card">${IND.map((t,i)=>`<label>${t}</label><select data-ind="${i}"><option value="">—</option>${[1,2,3,4,5].map(n=>`<option value="${n}"${r.r[i]==n?" selected":""}>${n} из 5</option>`).join("")}</select>`).join("")}</div>
+  <h2>Решение</h2><div class="card">${DEC.map((t,i)=>`<label class="dec" style="margin:0;color:var(--tx);font-size:16px"><input type="radio" name="dec" value="${i}"${r.d===i?" checked":""}>${t}</label>`).join("")}</div>
+  <h2>Замечания</h2><div class="card"><textarea id="note" rows="4">${esc(r.note)}</textarea></div>
+  <div class="card" id="summary"></div>
+  <button class="btn" data-act="report" style="margin-bottom:10px">Отчёт: печать / PDF</button>
+  <button class="btn ${confirmDel?"d":"s"}" data-act="del">${confirmDel?"Нажмите ещё раз для удаления":"Удалить запись"}</button>`;
+  paint();
+}
+
+function paint(){
+  const r=cur,t=total(r);
+  document.querySelectorAll(".c").forEach(c=>{const v=r.a[c.dataset.q];c.querySelectorAll("button").forEach(b=>b.classList.toggle("on",b.dataset.v===v))});
+  SEC.forEach((s,i)=>{const e=document.querySelector(`[data-sub="${i}"]`);if(e){const v=sc(r,s.q);e.textContent=fmt(v)+" / "+s.q.length}});
+  const e=document.getElementById("tot");e.textContent=fmt(t);e.className="sc "+cls(t);
+  document.getElementById("summary").innerHTML=`<b>Всего баллов: <span class="${cls(t)}">${fmt(t)}</span> из ${N}</b><br><small style="color:var(--mut)">Да: ${cnt(r,"y")} (+${cnt(r,"y")}) · Нет: ${cnt(r,"n")} (−${cnt(r,"n")}) · Н/П: ${cnt(r,"x")} · Без ответа: ${N-Object.keys(r.a).length}</small>`;
+}
+
+function upsert(){if(!recs.includes(cur))recs.push(cur);cur.dirty=true;save();schedule()}
+
+function rows(){
+  const head=["Дата","Отель","Проверяющий","Баллы","Да","Нет","Н/П",...SEC.map((s,i)=>"Баллы: "+s.t),...IND,"Решение","Замечания",...all().map(q=>q.n+". "+q.x)];
+  const body=[...recs].sort((a,b)=>a.id-b.id).map(r=>[r.date,r.hotel,r.inspector,total(r),cnt(r,"y"),cnt(r,"n"),cnt(r,"x"),...SEC.map(s=>sc(r,s.q)),...IND.map((_,i)=>r.r[i]||""),r.d===""||r.d==null?"":DEC[r.d],r.note,...all().map(q=>LBL[r.a[q.n]]||"")]);
+  return [head,...body];
+}
+const clean=v=>String(v??"").replace(/[\t\r\n]+/g," ");
+const csvc=v=>'"'+String(v??"").replace(/"/g,'""')+'"';
+
+async function copyText(txt){
+  try{await navigator.clipboard.writeText(txt);return true}catch(e){}
+  try{const a=document.createElement("textarea");a.value=txt;a.style.position="fixed";a.style.opacity="0";document.body.appendChild(a);a.select();const ok=document.execCommand("copy");a.remove();return ok}catch(e){return false}
+}
+
+const REPCSS=".rep{background:#fff;color:#111;padding:16px;border-radius:12px;font:14px/1.4 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}.rep h1{font-size:20px;margin:0 0 4px}.rep h3{font-size:14px;margin:16px 0 6px}.rep table{width:100%;border-collapse:collapse;font-size:13px}.rep td,.rep th{border:1px solid #cfd4db;padding:5px 6px;text-align:left;vertical-align:top}.rep .a{width:56px;text-align:center;font-weight:700}.rep .y{color:#15803d}.rep .n{color:#b91c1c}.rep .x{color:#555}.rep .meta{color:#444;margin-bottom:8px}.rep tr{break-inside:avoid}.rep .tot{font-size:16px;margin:12px 0}";
+const st=document.createElement("style");st.textContent=REPCSS;document.head.appendChild(st);
+function repHTML(r){
+  const t=total(r),dec=r.d===""||r.d==null?"—":DEC[r.d];
+  const secs=SEC.map((s,i)=>`<h3>${i+1}. ${esc(s.t)} (баллы: ${fmt(sc(r,s.q))} из ${s.q.length})</h3><table><tr><th>№</th><th>Вопрос</th><th class="a">Ответ</th></tr>${s.q.map(q=>{const v=r.a[q.n];return `<tr><td>${q.n}</td><td>${esc(q.x)}</td><td class="a ${v||""}">${LBL[v]||"—"}</td></tr>`}).join("")}</table>`).join("");
+  return `<h1>Hotel Inspection Checklist</h1><div class="meta"><b>Отель:</b> ${esc(r.hotel||"Без названия")}<br><b>Дата:</b> ${esc(r.date)}<br><b>Проверяющий:</b> ${esc(r.inspector||"—")}</div><div class="tot"><b>Всего баллов: ${fmt(t)} из ${N}</b> · Да: ${cnt(r,"y")} · Нет: ${cnt(r,"n")} · Н/П: ${cnt(r,"x")}</div>${secs}<h3>Итог проверки</h3><table><tr><th>Показатель</th><th class="a">Оценка</th></tr>${IND.map((n,i)=>`<tr><td>${n}</td><td class="a">${r.r[i]?r.r[i]+" / 5":"—"}</td></tr>`).join("")}</table><h3>Решение</h3><p>${esc(dec)}</p><h3>Замечания</h3><p style="white-space:pre-wrap">${esc(r.note||"—")}</p>`;
+}
+function report(){
+  $.innerHTML=`<div class="noprint"><h1>Отчёт</h1><div class="row"><button class="btn s" data-act="editrec">← К записи</button></div><div class="row"><button class="btn" data-act="rep-dl">Скачать отчёт (HTML-файл)</button></div><div class="row"><button class="btn s" data-act="print">Печать / сохранить как PDF</button></div><p style="color:var(--mut);font-size:14px">В окне печати выберите «Сохранить как PDF».</p></div><div class="rep">${repHTML(cur)}</div>`;
+}
+$.addEventListener("click",async e=>{
+  const o=e.target.closest("[data-open]");
+  if(o){cur=recs.find(r=>r.id==o.dataset.open);confirmDel=false;form();window.scrollTo(0,0);return}
+  const q=e.target.closest(".c button");
+  if(q){const n=q.parentNode.dataset.q,v=q.dataset.v;if(cur.a[n]===v)delete cur.a[n];else cur.a[n]=v;upsert();paint();return}
+  const a=e.target.closest("[data-act]");if(!a)return;
+  const act=a.dataset.act;
+  if(act==="new"){cur={id:Date.now(),hotel:"",date:today(),inspector:"",a:{},r:[],d:"",note:""};confirmDel=false;form();window.scrollTo(0,0);setTimeout(()=>document.getElementById("hotel").focus(),50)}
+  else if(act==="back"){list();window.scrollTo(0,0)}
+  else if(act==="report"){report();window.scrollTo(0,0)}
+  else if(act==="editrec"){form();window.scrollTo(0,0)}
+  else if(act==="print"){window.print()}
+  else if(act==="rep-dl"){
+    const doc=`<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Отчёт: ${esc(cur.hotel||"отель")}</title><style>body{margin:0;background:#fff}${REPCSS}.rep{max-width:800px;margin:0 auto}</style></head><body><div class="rep">${repHTML(cur)}</div></body></html>`;
+    let d=null;try{d=await claude.use("downloads")}catch(x){}
+    if(!d){toast("Скачивание недоступно");return}
+    const nm=((cur.hotel||"hotel")+"_"+cur.date).replace(/[^\p{L}\p{N}_-]+/gu,"_");
+    try{await d.save({filename:nm+".html",data:new Blob([doc],{type:"text/html"})})}catch(x){if(x&&x.code!=="declined")toast("Не удалось сохранить файл")}
+  }
+  else if(act==="del"){if(!confirmDel){confirmDel=true;form();return}pendingDel.push(cur.id);saveDel();recs=recs.filter(r=>r!==cur);save();schedule();confirmDel=false;list()}
+  else if(act==="copy"){const t=rows().map(r=>r.map(clean).join("\t")).join("\n");toast(await copyText(t)?"Скопировано. Вставьте в Google Таблицу (A1)":"Не удалось скопировать")}
+  else if(act==="csv"){
+    const t="\ufeff"+rows().map(r=>r.map(csvc).join(",")).join("\r\n");
+    let d=null;try{d=await claude.use("downloads")}catch(x){}
+    if(!d){toast("Скачивание недоступно, используйте копирование");return}
+    try{await d.save({filename:"hotel-inspections.csv",data:new Blob([t],{type:"text/csv"})})}catch(x){if(x&&x.code!=="declined")toast("Не удалось сохранить файл")}
+  }
+});
+$.addEventListener("input",e=>{
+  if(!cur)return;const t=e.target;
+  if(t.id==="hotel")cur.hotel=t.value;else if(t.id==="date")cur.date=t.value;else if(t.id==="inspector")cur.inspector=t.value;else if(t.id==="note")cur.note=t.value;
+  else if(t.dataset.ind!=null)cur.r[t.dataset.ind]=t.value;
+  else if(t.name==="dec")cur.d=+t.value;else return;
+  upsert();
+});
+list();
+</script>
+</body>
+</html>
